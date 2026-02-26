@@ -1,6 +1,6 @@
 # ccswitch - Claude Code Account Switcher
 
-複数のClaude Codeアカウントを簡単に切り替えるためのCLIツールです。`~/.claude` ディレクトリを丸ごと入れ替えることで、異なるアカウント設定やプロジェクト履歴を素早く切り替えられます。
+複数のClaude Codeアカウントを簡単に切り替えるためのCLIツールです。`~/.claude` ディレクトリと `~/.claude.json`（認証情報）を丸ごと入れ替えることで、異なるアカウントの設定・履歴・認証情報を素早く切り替えられます。
 
 ## 特徴
 
@@ -47,7 +47,7 @@ ccswitch --help
 ccswitch --save work
 ```
 
-このコマンドは `~/.claude` を `~/.config/ccswitch/work` に移動し、プロファイルとして登録します。
+このコマンドは `~/.claude` を `~/.config/ccswitch/work/` に、`~/.claude.json` を `~/.config/ccswitch/work.json` に移動し、プロファイルとして登録します。
 
 #### 2. 別のアカウントで Claude Code を使用
 
@@ -75,8 +75,8 @@ ccswitch personal
 | コマンド | 説明 |
 |---------|------|
 | `ccswitch <name>` | 指定したプロファイルに切り替え |
-| `ccswitch --save <name>` | 現在の `~/.claude` をプロファイルとして保存 |
-| `ccswitch --status` | 現在アクティブなプロファイルを表示 |
+| `ccswitch --save <name>` | 現在の `~/.claude` と `~/.claude.json` をプロファイルとして保存 |
+| `ccswitch --status` | 現在アクティブなプロファイルと各ファイルの存在状態を表示 |
 | `ccswitch --list` | 保存済みプロファイルの一覧を表示 |
 | `ccswitch --help` | ヘルプメッセージを表示 |
 
@@ -96,6 +96,8 @@ ccswitch work
 # 現在のプロファイルを確認
 ccswitch --status
 # ✓ Current profile: work
+# → ~/.claude: present
+# → ~/.claude.json: present
 ```
 
 ## 仕組み
@@ -104,6 +106,7 @@ ccswitch --status
 
 ```
 ~/.claude/                      # Claude Code が使用する設定ディレクトリ
+~/.claude.json                  # Claude Code の認証情報
 ~/.config/ccswitch/
 ├── .current                    # 現在アクティブなプロファイル名を記録
 ├── work/                       # 'work' プロファイルの ~/.claude のコピー
@@ -111,28 +114,33 @@ ccswitch --status
 │   ├── projects/
 │   ├── skills/
 │   └── ...
-└── personal/                   # 'personal' プロファイルの ~/.claude のコピー
-    ├── settings.json
-    ├── projects/
-    └── ...
+├── work.json                   # 'work' プロファイルの ~/.claude.json のコピー
+├── personal/                   # 'personal' プロファイルの ~/.claude のコピー
+│   ├── settings.json
+│   ├── projects/
+│   └── ...
+└── personal.json               # 'personal' プロファイルの ~/.claude.json のコピー
 ```
 
 ### 動作概要
 
 1. **保存時** (`--save <name>`):
-   - `~/.claude` → `~/.config/ccswitch/<name>` に移動
+   - `~/.claude` → `~/.config/ccswitch/<name>/` に移動
+   - `~/.claude.json` → `~/.config/ccswitch/<name>.json` に移動
    - `~/.config/ccswitch/.current` に `<name>` を記録
 
 2. **切り替え時** (`<name>`):
    - 現在の `~/.claude` を元のプロファイルに戻す
-   - `~/.config/ccswitch/<name>` → `~/.claude` にコピー
+   - 現在の `~/.claude.json` を元のプロファイルに戻す
+   - `~/.config/ccswitch/<name>/` → `~/.claude` にコピー
+   - `~/.config/ccswitch/<name>.json` → `~/.claude.json` にコピー（存在しない場合は `~/.claude.json` を削除）
    - `~/.config/ccswitch/.current` を更新
 
 ## トラブルシューティング
 
-### `~/.claude` が存在しない
+### `~/.claude` と `~/.claude.json` が存在しない
 
-Claude Code を起動して初期設定を完了してから、`ccswitch --save` を実行してください。
+Claude Code を起動してログインし、初期設定を完了してから `ccswitch --save` を実行してください。`~/.claude` と `~/.claude.json` のどちらか一方だけでも存在すれば保存できます。
 
 ### プロファイルが見つからない
 
@@ -178,7 +186,7 @@ Issue や Pull Request を歓迎します！
 ## 注意事項
 
 - Claude Code を使用中にプロファイルを切り替えないでください。必ず Claude Code を終了してから切り替えてください。
-- `~/.claude` ディレクトリのバックアップは定期的に取ることをお勧めします。
+- `~/.config/ccswitch/` ディレクトリのバックアップは定期的に取ることをお勧めします（認証情報を含みます）。
 - プロファイル名には英数字、ハイフン、アンダースコアのみ使用できます。
 
 ## FAQ
@@ -193,4 +201,9 @@ A: すべてのプロファイルは `~/.config/ccswitch/` に保存されてい
 
 **Q: プロファイルを削除するには？**
 
-A: `rm -rf ~/.config/ccswitch/<プロファイル名>` で削除できます。
+A: 以下のコマンドで削除できます。
+
+```bash
+rm -rf ~/.config/ccswitch/<プロファイル名>
+rm -f ~/.config/ccswitch/<プロファイル名>.json
+```
