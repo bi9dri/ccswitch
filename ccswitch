@@ -7,6 +7,7 @@ set -euo pipefail
 
 # Configuration
 CLAUDE_DIR="$HOME/.claude"
+CLAUDE_JSON="$HOME/.claude.json"
 CONFIG_DIR="$HOME/.config/ccswitch"
 CURRENT_FILE="$CONFIG_DIR/.current"
 
@@ -89,16 +90,26 @@ list_profiles() {
     
     local current
     current=$(get_current_profile)
-    
-    for profile_dir in "$CONFIG_DIR"/*; do
-        if [[ -d "$profile_dir" ]]; then
-            local profile_name
-            profile_name=$(basename "$profile_dir")
-            if [[ "$profile_name" == "$current" ]]; then
-                echo -e "  ${GREEN}* $profile_name${NC} (active)"
-            else
-                echo "    $profile_name"
-            fi
+
+    # Collect unique profile names from directories and .json files
+    local -A seen_profiles
+    for entry in "$CONFIG_DIR"/*; do
+        local entry_name
+        entry_name=$(basename "$entry")
+        # Skip .current file
+        [[ "$entry_name" == ".current" ]] && continue
+        # Strip .json extension to get profile name
+        local profile_name="${entry_name%.json}"
+        if [[ -d "$entry" ]] || [[ "$entry" == *.json && -f "$entry" ]]; then
+            seen_profiles["$profile_name"]=1
+        fi
+    done
+
+    for profile_name in "${!seen_profiles[@]}"; do
+        if [[ "$profile_name" == "$current" ]]; then
+            echo -e "  ${GREEN}* $profile_name${NC} (active)"
+        else
+            echo "    $profile_name"
         fi
     done
 }
@@ -118,6 +129,16 @@ show_status() {
         fi
     else
         print_success "Current profile: ${GREEN}$current${NC}"
+        if [[ -d "$CLAUDE_DIR" ]]; then
+            print_info "~/.claude: present"
+        else
+            print_info "~/.claude: not present"
+        fi
+        if [[ -f "$CLAUDE_JSON" ]]; then
+            print_info "~/.claude.json: present"
+        else
+            print_info "~/.claude.json: not present"
+        fi
     fi
 }
 
@@ -141,13 +162,13 @@ save_profile() {
     
     local profile_dir="$CONFIG_DIR/$name"
     
-    # Check if ~/.claude exists
-    if [[ ! -d "$CLAUDE_DIR" ]]; then
-        print_error "~/.claude directory does not exist"
+    # Check if ~/.claude or ~/.claude.json exists
+    if [[ ! -d "$CLAUDE_DIR" ]] && [[ ! -f "$CLAUDE_JSON" ]]; then
+        print_error "~/.claude directory and ~/.claude.json do not exist"
         print_info "Nothing to save. Set up Claude Code first."
         exit 1
     fi
-    
+
     # Check if profile already exists
     if [[ -d "$profile_dir" ]]; then
         print_warning "Profile '$name' already exists"
@@ -158,17 +179,25 @@ save_profile() {
             exit 0
         fi
         rm -rf "$profile_dir"
+        rm -f "$CONFIG_DIR/$name.json"
     fi
-    
+
     # Move ~/.claude to profile directory
-    print_info "Saving ~/.claude as profile '$name'..."
-    mv "$CLAUDE_DIR" "$profile_dir"
-    
+    if [[ -d "$CLAUDE_DIR" ]]; then
+        print_info "Saving ~/.claude as profile '$name'..."
+        mv "$CLAUDE_DIR" "$profile_dir"
+    fi
+
+    # Move ~/.claude.json to profile json file
+    if [[ -f "$CLAUDE_JSON" ]]; then
+        print_info "Saving ~/.claude.json as profile '$name'..."
+        mv "$CLAUDE_JSON" "$CONFIG_DIR/$name.json"
+    fi
+
     # Update current profile
     set_current_profile "$name"
-    
+
     print_success "Profile '$name' saved successfully"
-    print_info "~/.claude has been moved to $profile_dir"
     print_info "To switch back, use: ccswitch $name"
 }
 
@@ -184,8 +213,8 @@ switch_profile() {
     
     local profile_dir="$CONFIG_DIR/$name"
     
-    # Check if profile exists
-    if [[ ! -d "$profile_dir" ]]; then
+    # Check if profile exists (either directory or json file)
+    if [[ ! -d "$profile_dir" ]] && [[ ! -f "$CONFIG_DIR/$name.json" ]]; then
         print_error "Profile '$name' does not exist"
         print_info "Available profiles:"
         list_profiles
@@ -201,25 +230,47 @@ switch_profile() {
         exit 0
     fi
     
-    # Save current ~/.claude if it exists and is not managed
-    if [[ -d "$CLAUDE_DIR" ]]; then
+    # Save current ~/.claude and ~/.claude.json if they exist and are not managed
+    if [[ -d "$CLAUDE_DIR" ]] || [[ -f "$CLAUDE_JSON" ]]; then
         if [[ -n "$current" ]]; then
             # Move current ~/.claude back to its profile
-            print_info "Saving current profile '$current'..."
-            rm -rf "$CONFIG_DIR/$current"
-            mv "$CLAUDE_DIR" "$CONFIG_DIR/$current"
+            if [[ -d "$CLAUDE_DIR" ]]; then
+                print_info "Saving current profile '$current'..."
+                rm -rf "$CONFIG_DIR/$current"
+                mv "$CLAUDE_DIR" "$CONFIG_DIR/$current"
+            fi
+            # Move current ~/.claude.json back to its profile json file
+            if [[ -f "$CLAUDE_JSON" ]]; then
+                mv "$CLAUDE_JSON" "$CONFIG_DIR/$current.json"
+            fi
         else
-            # ~/.claude exists but not managed - this shouldn't happen in normal flow
-            print_warning "~/.claude exists but is not managed by ccswitch"
-            local backup_name=".claude.backup.$(date +%s)"
-            print_info "Moving to ~/$backup_name"
-            mv "$CLAUDE_DIR" "$HOME/$backup_name"
+            # ~/.claude or ~/.claude.json exists but not managed - this shouldn't happen in normal flow
+            if [[ -d "$CLAUDE_DIR" ]]; then
+                print_warning "~/.claude exists but is not managed by ccswitch"
+                local backup_name=".claude.backup.$(date +%s)"
+                print_info "Moving to ~/$backup_name"
+                mv "$CLAUDE_DIR" "$HOME/$backup_name"
+            fi
+            if [[ -f "$CLAUDE_JSON" ]]; then
+                print_warning "~/.claude.json exists but is not managed by ccswitch"
+                local backup_json=".claude.json.backup.$(date +%s)"
+                print_info "Moving to ~/$backup_json"
+                mv "$CLAUDE_JSON" "$HOME/$backup_json"
+            fi
         fi
     fi
-    
+
     # Copy profile to ~/.claude
     print_info "Switching to profile '$name'..."
-    cp -r "$profile_dir" "$CLAUDE_DIR"
+    if [[ -d "$profile_dir" ]]; then
+        cp -r "$profile_dir" "$CLAUDE_DIR"
+    fi
+
+    # Restore ~/.claude.json from profile (remove any existing one first)
+    rm -f "$CLAUDE_JSON"
+    if [[ -f "$CONFIG_DIR/$name.json" ]]; then
+        cp "$CONFIG_DIR/$name.json" "$CLAUDE_JSON"
+    fi
     
     # Update current profile
     set_current_profile "$name"
